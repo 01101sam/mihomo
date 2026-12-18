@@ -12,6 +12,7 @@ import (
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
+	"github.com/metacubex/mihomo/tunnel"
 )
 
 func fetchMain(args []string, _ io.Reader, stdout, stderr io.Writer) int {
@@ -103,6 +104,8 @@ func loadProxy(raw *config.RawConfig, name string) (C.Proxy, error) {
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
+	// dialer-proxy 按名字在 tunnel 里找前置代理，不登记的话带跳板的节点会报 proxyName not found
+	tunnel.UpdateProxies(cfg.Proxies, cfg.Providers)
 	if proxy, ok := cfg.Proxies[name]; ok {
 		return proxy, nil
 	}
