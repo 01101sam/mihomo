@@ -1,0 +1,148 @@
+name: AP Channel
+
+# 一个通道的完整流水线：同步并规划 -> 验证 -> 五个平台并行构建 -> 发布。
+# 由 ap-sync.yml 调用，不单独触发。两个通道各调用一次，互不影响：一个通道冲突或构建失败，另一个照常发布。
+# 推送规则见 ap-sync.yml 开头：只用 GITHUB_TOKEN，不要换成 PAT。
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: alpha 或 stable
+        required: true
+        type: string
+      force:
+        description: 无条件构建
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  # 和上游 build.yml 一致：不让 go 命令自己下载别的工具链
+  GOTOOLCHAIN: local
+
+jobs:
+  # 取远端状态、rebase 补丁、必要时推送 Alpha / ap/*，决定要不要构建。
+  # 冲突时脚本以退出码 10 失败并开 issue，后面的 job 全部跳过。
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      record: ${{ steps.plan.outputs.record }}
+    steps:
+      # 默认凭据就是 GITHUB_TOKEN，ap-sync.sh 的 git push 用它
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Sync and plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AP_FORCE: ${{ inputs.force }}
+          AP_CHANNEL: ${{ inputs.channel }}
+        run: .github/ap/ap-sync.sh "$AP_CHANNEL"
+
+  # 在要发布的提交上先跑 vet 和 test，失败就不构建、不发布
+  verify:
+    needs: plan
+    if: ${{ needs.plan.outputs.build == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout built commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ fromJSON(needs.plan.outputs.record).builtSha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+
+      - name: Vet
+        run: go vet ./adapter/provider/...
+
+      - name: Test
+        run: go test ./adapter/provider/...
+
+  build:
+    needs: [plan, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+    steps:
+      # 构建脚本在 main 上，被构建的提交（ap/Alpha、ap/stable）里没有，所以检出两份
+      - name: Checkout build scripts
+        uses: actions/checkout@v6
+        with:
+          path: ap-tools
+          persist-credentials: false
+
+      - name: Checkout built commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ fromJSON(needs.plan.outputs.record).builtSha }}
+          path: src
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          cache-dependency-path: src/go.sum
+
+      - name: Build
+        working-directory: src
+        env:
+          AP_GOOS: ${{ matrix.goos }}
+          AP_GOARCH: ${{ matrix.goarch }}
+          AP_VERSION: ${{ fromJSON(needs.plan.outputs.record).version }}
+        run: ../ap-tools/.github/ap/build.sh "$AP_GOOS" "$AP_GOARCH" "$AP_VERSION" "$GITHUB_WORKSPACE/dist"
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: ap-dist-${{ inputs.channel }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*.gz
+          if-no-files-found: error
+
+  # 五个平台都成功才发布；release.sh 先建草稿、传完资产再发布
+  release:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Download assets
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ap-dist-${{ inputs.channel }}-*
+          merge-multiple: true
+          path: dist
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AP_RECORD: ${{ needs.plan.outputs.record }}
+        run: .github/ap/release.sh dist

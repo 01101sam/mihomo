@@ -1,0 +1,61 @@
+name: AP Sync
+
+# 每天跟上上游、构建、发布 fork 的补丁版本。
+#
+#   alpha 通道：Alpha 与上游 Alpha 完全一致（fast-forward），补丁分支 ap/Alpha rebase 到它上面，
+#               发布 prerelease，tag 为 alpha-ap.<YYYYMMDD>.<N>。
+#   stable 通道：同一组补丁 rebase 到上游最新的正式标签（vX.Y.Z），推到 ap/stable，
+#               发布 latest release，tag 为 <上游标签>-ap.<YYYYMMDD>.<N>。
+#
+# 通道的“上游基点 + 补丁内容”和它最近一次 release 的 ap-release.json 不同才构建；
+# 手动运行时勾选 force 则无条件构建。逻辑全部在 .github/ap/ 的脚本里，本地测试见 .github/ap/test/run.sh。
+#
+# 所有推送都必须用 GITHUB_TOKEN（actions/checkout 的默认凭据），不要换成 PAT 或 GitHub App token：
+# 用 GITHUB_TOKEN 推送不会触发其他 workflow，所以同步 Alpha、推 ap/*、创建 release 的 tag 时，
+# Alpha 分支上上游自带的 build.yml、test.yml、trigger-cmfa-update.yml 都不会被激活
+# （其中 trigger-cmfa-update 会去通知 Android 客户端仓库）。
+#
+# 注意：GITHUB_TOKEN 没有 workflows 权限，推送包含 .github/workflows 改动的上游提交会被 GitHub 拒绝。
+# 遇到时 ap-sync.sh 以退出码 12 失败，需要手动同步一次。
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 要同步的通道
+        type: choice
+        options:
+          - both
+          - stable
+          - alpha
+        default: both
+      force:
+        description: 无条件构建并发布，即使没有变化
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+# 同一时间只跑一个同步：两个同步同时推 ap/* 会互相覆盖。排队的不取消，已经在跑的跑完。
+concurrency:
+  group: ap-sync
+  cancel-in-progress: false
+
+jobs:
+  alpha:
+    # 定时触发时 inputs 为空，两个通道都跑
+    if: ${{ inputs.channel != 'stable' }}
+    uses: ./.github/workflows/ap-channel.yml
+    with:
+      channel: alpha
+      force: ${{ inputs.force == true }}
+
+  stable:
+    if: ${{ inputs.channel != 'alpha' }}
+    uses: ./.github/workflows/ap-channel.yml
+    with:
+      channel: stable
+      force: ${{ inputs.force == true }}
