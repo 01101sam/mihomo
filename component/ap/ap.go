@@ -33,6 +33,7 @@ func commands() []command {
 	return []command{
 		{"fetch", "fetch -d <dir> -f <config> -p <proxy|group> [--timeout 15s] <url>", fetchMain},
 		{"match", "match (--regex <pattern> | --rule-provider <path> --behavior <behavior> [--format <format>]) [host...]", matchMain},
+		{"check", "check -d <dir> -f <config>", checkMain},
 	}
 }
 
