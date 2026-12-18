@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"runtime"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/metacubex/mihomo/component/resource"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
+	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/rules/common"
 )
 
@@ -48,7 +50,8 @@ type ruleStrategy interface {
 	Match(metadata *C.Metadata, helper C.RuleMatchHelper) bool
 	Count() int
 	Reset()
-	Insert(rule string)
+	// Insert 加入一条规则；无法解析时返回错误且不加入
+	Insert(rule string) error
 	FinishInsert()
 }
 
@@ -172,7 +175,17 @@ var (
 	ErrInvalidFormat = errors.New("invalid format")
 )
 
+// warnInvalidRule 是路由时的处理方式：无法解析的条目告警后丢弃
+func warnInvalidRule(err error) {
+	log.Warnln("skip invalid rule from rule provider: %s", err)
+}
+
 func rulesParse(buf []byte, strategy ruleStrategy, format P.RuleFormat) (ruleStrategy, error) {
+	return parseRuleLines(buf, strategy, format, warnInvalidRule)
+}
+
+// parseRuleLines 解析规则集内容，每个无法解析的条目（带行号）交给 onInvalid
+func parseRuleLines(buf []byte, strategy ruleStrategy, format P.RuleFormat, onInvalid func(error)) (ruleStrategy, error) {
 	strategy.Reset()
 	if format == P.MrsRule {
 		return rulesMrsParse(buf, strategy)
@@ -185,7 +198,9 @@ func rulesParse(buf []byte, strategy ruleStrategy, format P.RuleFormat) (ruleStr
 	firstLineLength := 0
 
 	s := 0 // search start index
+	lineNo := 0
 	for s < len(buf) {
+		lineNo++
 		// search buffer for a new line.
 		line := buf[s:]
 		if i := bytes.IndexByte(line, '\n'); i >= 0 {
@@ -241,6 +256,7 @@ func rulesParse(buf []byte, strategy ruleStrategy, format P.RuleFormat) (ruleStr
 			err := yaml.Unmarshal(firstLineBuffer.Bytes(), schema)
 			firstLineBuffer.Truncate(firstLineLength)
 			if err != nil {
+				onInvalid(fmt.Errorf("line %d: %w", lineNo, err))
 				continue
 			}
 
@@ -258,7 +274,9 @@ func rulesParse(buf []byte, strategy ruleStrategy, format P.RuleFormat) (ruleStr
 			continue
 		}
 
-		strategy.Insert(str)
+		if err := strategy.Insert(str); err != nil {
+			onInvalid(fmt.Errorf("line %d: %w", lineNo, err))
+		}
 	}
 
 	strategy.FinishInsert()
@@ -267,14 +285,51 @@ func rulesParse(buf []byte, strategy ruleStrategy, format P.RuleFormat) (ruleStr
 }
 
 func rulesParseInline(rs []string, strategy ruleStrategy) ruleStrategy {
+	return parseRulePayload(rs, strategy, warnInvalidRule)
+}
+
+func parseRulePayload(rs []string, strategy ruleStrategy, onInvalid func(error)) ruleStrategy {
 	strategy.Reset()
-	for _, r := range rs {
+	for i, r := range rs {
 		if r != "" {
-			strategy.Insert(r)
+			if err := strategy.Insert(r); err != nil {
+				onInvalid(fmt.Errorf("payload[%d]: %w", i, err))
+			}
 		}
 	}
 	strategy.FinishInsert()
 	return strategy
+}
+
+// RuleMatcher 是在路由之外使用的规则集（mihomo ap match / check），匹配逻辑与 RULE-SET 相同
+type RuleMatcher interface {
+	Match(metadata *C.Metadata, helper C.RuleMatchHelper) bool
+	Count() int
+}
+
+// ParseRuleSetStrict 用路由时的解析器解析规则集文件内容，但把无法解析的条目作为错误返回，而不是告警后丢弃
+func ParseRuleSetStrict(buf []byte, behavior P.RuleBehavior, format P.RuleFormat, parse common.ParseRuleFunc) (RuleMatcher, []error) {
+	strategy := newStrategy(behavior, parse)
+	if strategy == nil {
+		return nil, []error{fmt.Errorf("unsupported behavior: %s", behavior)}
+	}
+	var errs []error
+	parsed, err := parseRuleLines(buf, strategy, format, func(err error) { errs = append(errs, err) })
+	if err != nil {
+		return nil, append(errs, err)
+	}
+	return parsed, errs
+}
+
+// ParseRulePayloadStrict 与 ParseRuleSetStrict 相同，用于 inline 型 provider 的 payload
+func ParseRulePayloadStrict(payload []string, behavior P.RuleBehavior, parse common.ParseRuleFunc) (RuleMatcher, []error) {
+	strategy := newStrategy(behavior, parse)
+	if strategy == nil {
+		return nil, []error{fmt.Errorf("unsupported behavior: %s", behavior)}
+	}
+	var errs []error
+	parsed := parseRulePayload(payload, strategy, func(err error) { errs = append(errs, err) })
+	return parsed, errs
 }
 
 type InlineProvider struct {
