@@ -649,7 +649,8 @@ func handleTCPConn(connCtx C.ConnContext) {
 		_ = remoteConn.Close()
 	}(remoteConn)
 
-	if _, rejected := common.Cast[rejectedConn](remoteConn); rejected {
+	// 只有等待回复的 CONNECT 才在这里结束：其他入站照常把连接交给拒绝型出站（REJECT-DROP 要拖住连接）
+	if _, rejected := common.Cast[rejectedConn](remoteConn); rejected && responder != nil {
 		respond(C.ConnectRejected)
 		return
 	}
