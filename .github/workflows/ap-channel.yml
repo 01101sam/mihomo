@@ -56,6 +56,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      AP_PATCHED_PACKAGES: ./adapter/provider/... ./component/resource/... ./component/ap/... ./listener/... ./rules/provider/... ./tunnel/... ./hub/executor/...
     steps:
       - name: Checkout built commit
         uses: actions/checkout@v6
@@ -68,11 +70,12 @@ jobs:
         with:
           go-version: '1.26'
 
+      # 补丁改到的包。加补丁时把它的包加进来
       - name: Vet
-        run: go vet ./adapter/provider/...
+        run: go vet $AP_PATCHED_PACKAGES
 
       - name: Test
-        run: go test ./adapter/provider/...
+        run: go test $AP_PATCHED_PACKAGES
 
   build:
     needs: [plan, verify]
