@@ -5,7 +5,6 @@ import (
 
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
-	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/rules/common"
 )
 
@@ -38,14 +37,14 @@ func (c *classicalStrategy) Reset() {
 	c.count = 0
 }
 
-func (c *classicalStrategy) Insert(rule string) {
+func (c *classicalStrategy) Insert(rule string) error {
 	r, err := c.payloadToRule(rule)
 	if err != nil {
-		log.Warnln("parse classical rule [%s] error: %s", rule, err.Error())
-	} else {
-		c.rules = append(c.rules, r)
-		c.count++
+		return fmt.Errorf("parse classical rule [%s] error: %w", rule, err)
 	}
+	c.rules = append(c.rules, r)
+	c.count++
+	return nil
 }
 
 func (c *classicalStrategy) payloadToRule(rule string) (C.Rule, error) {

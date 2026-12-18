@@ -2,13 +2,13 @@ package provider
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 
 	"github.com/metacubex/mihomo/component/trie"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
-	"github.com/metacubex/mihomo/log"
 
 	"golang.org/x/exp/slices"
 )
@@ -38,17 +38,15 @@ func (d *domainStrategy) Reset() {
 	d.count = 0
 }
 
-func (d *domainStrategy) Insert(rule string) {
+func (d *domainStrategy) Insert(rule string) error {
 	if strings.ContainsRune(rule, '/') {
-		log.Warnln("skip invalid domain from rule provider: invalid domain %q: slash is not allowed", rule)
-		return
+		return fmt.Errorf("invalid domain %q: slash is not allowed", rule)
 	}
-	err := d.domainSetBuilder.Insert(rule)
-	if err != nil {
-		log.Warnln("skip invalid domain from rule provider: %s", err)
-	} else {
-		d.count++
+	if err := d.domainSetBuilder.Insert(rule); err != nil {
+		return fmt.Errorf("invalid domain %q: %w", rule, err)
 	}
+	d.count++
+	return nil
 }
 
 func (d *domainStrategy) FinishInsert() {
