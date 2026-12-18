@@ -29,6 +29,7 @@ import (
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 
+	"github.com/metacubex/sing/common"
 	"golang.org/x/exp/slices"
 )
 
@@ -506,8 +507,25 @@ func handleUDPConn(packet C.PacketAdapter) {
 	sender.Send(packet) // nonblocking
 }
 
+// rejectedConn 由拒绝型出站（REJECT、REJECT-DROP）返回的连接实现
+type rejectedConn interface {
+	Rejected() bool
+}
+
 func handleTCPConn(connCtx C.ConnContext) {
+	// HTTP CONNECT 这类入站要等拨号结果才回复客户端；respond 只生效一次，其余入站为 nil
+	responder, _ := common.Cast[C.ConnectResponder](connCtx.Conn())
+	respond := func(result C.ConnectResult) bool {
+		if responder == nil {
+			return true
+		}
+		r := responder
+		responder = nil
+		return r.RespondConnect(result) == nil
+	}
+
 	if !isHandle(connCtx.Metadata().Type) {
+		respond(C.ConnectFailed)
 		_ = connCtx.Conn().Close()
 		return
 	}
@@ -515,6 +533,8 @@ func handleTCPConn(connCtx C.ConnContext) {
 	defer func(conn net.Conn) {
 		_ = conn.Close()
 	}(connCtx.Conn())
+	// 在关闭连接之前执行：任何提前返回都回复拨号失败
+	defer respond(C.ConnectFailed)
 
 	metadata := connCtx.Metadata()
 	if !metadata.Valid() {
@@ -532,6 +552,10 @@ func handleTCPConn(connCtx C.ConnContext) {
 	conn := connCtx.Conn()
 	conn.ResetPeeked() // reset before sniffer
 	if sniffingEnable && snifferDispatcher.Enable() {
+		// 嗅探要读客户端首包，而 CONNECT 客户端收到 200 才会发，所以开启嗅探时先回 200
+		if !respond(C.ConnectEstablished) {
+			return
+		}
 		// Try to sniff a domain when `preHandleMetadata` failed, this is usually
 		// caused by a "Fake DNS record missing" error when enhanced-mode is fake-ip.
 		if snifferDispatcher.TCPSniff(conn, metadata) {
@@ -548,7 +572,8 @@ func handleTCPConn(connCtx C.ConnContext) {
 	}
 
 	peekMutex := sync.Mutex{}
-	if !conn.Peeked() {
+	// 还没回复的 CONNECT 客户端不会发数据，不必等首包
+	if !conn.Peeked() && responder == nil {
 		peekMutex.Lock()
 		go func() {
 			defer peekMutex.Unlock()
@@ -623,6 +648,14 @@ func handleTCPConn(connCtx C.ConnContext) {
 	defer func(remoteConn C.Conn) {
 		_ = remoteConn.Close()
 	}(remoteConn)
+
+	if _, rejected := common.Cast[rejectedConn](remoteConn); rejected {
+		respond(C.ConnectRejected)
+		return
+	}
+	if !respond(C.ConnectEstablished) {
+		return
+	}
 
 	_ = conn.SetReadDeadline(time.Now()) // stop unfinished peek
 	peekMutex.Lock()
