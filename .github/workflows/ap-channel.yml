@@ -23,6 +23,9 @@ permissions:
 env:
   # 和上游 build.yml 一致：不让 go 命令自己下载别的工具链
   GOTOOLCHAIN: local
+  # 所有 gh 调用都明确指向 fork 自己。fork 里 gh 默认指向上游父仓库，plan 里 ap-sync.sh 又加了
+  # upstream 远端，不设这个会查上游的 release、往上游开 issue（见 .github/ap/gh-real.sh）
+  GH_REPO: ${{ github.repository }}
 
 jobs:
   # 取远端状态、rebase 补丁、必要时推送 Alpha / ap/*，决定要不要构建。

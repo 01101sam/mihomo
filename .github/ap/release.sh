@@ -5,13 +5,16 @@
 #
 # 先建草稿、传完全部资产，最后才发布：ap-release.json 是下一次同步判断“要不要构建”的依据，
 # 它只能在资产齐全之后才对外可见。重跑安全：已发布则跳过，遗留的草稿会被删掉重建。
-# 需要环境变量 GH_TOKEN；不在仓库目录里时还需要 GH_REPO。
+# 需要环境变量 GH_TOKEN 和 GH_REPO（fork 自己的 owner/name，原因见 gh-real.sh）。
+# 同名 release 已发布时，ap-release.json 一致才算重跑成功；不一致说明序号分配有误，直接失败而不是静默跳过。
 set -euo pipefail
 
 die() {
   printf 'release: error: %s\n' "$*" >&2
   exit 1
 }
+
+[[ -n ${GH_REPO:-} ]] || die "GH_REPO is required (owner/name of the fork); without it gh may resolve the upstream repository"
 
 dist=${1:?dist-dir}
 record=${AP_RECORD:?AP_RECORD is empty}
@@ -54,6 +57,11 @@ state=$(gh release list --limit 1000 --json tagName,isDraft |
   jq -r --arg t "$version" '.[] | select(.tagName == $t) | .isDraft')
 case $state in
   false)
+    # 序号分配错了（比如同名 release 其实是另一次构建）时，静默跳过会让新构建永远发不出去
+    published=$(gh release download "$version" --pattern ap-release.json --output -)
+    if [[ $(jq -Sc . <<<"$published") != "$(jq -Sc . "$dist/ap-release.json")" ]]; then
+      die "release $version is already published with a different ap-release.json: $(jq -c . <<<"$published"); this build: $(jq -c . "$dist/ap-release.json")"
+    fi
     echo "release $version is already published, nothing to do"
     exit 0
     ;;

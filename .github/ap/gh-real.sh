@@ -2,7 +2,12 @@
 # GitHub API 适配层（真实实现，基于 gh CLI）。
 #
 # ap-sync.sh 只通过下面这几个函数接触 GitHub，测试里用 test/fake-gh.sh 整体替换。
-# 本文件只能被 source，不能直接执行。需要环境变量 GH_TOKEN，不在仓库目录时还需要 GH_REPO。
+# 本文件只能被 source，不能直接执行。需要环境变量 GH_TOKEN 和 GH_REPO（fork 自己的 owner/name）。
+# 没有 GH_REPO 时 source 直接返回 2：不允许让 gh 自己挑默认仓库。
+#
+# 为什么必须显式指定：fork 里的 gh 默认会指到上游父仓库。ap-sync.sh 会加一个名为 upstream 的远端，
+# gh 解析默认仓库时 upstream 排在 origin 前面，于是下面所有调用都会落到上游：
+# 查不到 fork 自己发布过的 release（同一天的序号又从 1 开始分配），开 issue 和建 label 被 403 拒绝。
 #
 #   ap_gh_last_record <channel>        打印该通道最近一次已发布 release 的 ap-release.json；没有则无输出
 #   ap_gh_release_tags                 每行打印一个已有 release 的 tag（含草稿）
@@ -10,6 +15,11 @@
 #   ap_gh_issue_open <channel> <title> <body-file>   新开 issue，打印编号
 #   ap_gh_issue_comment <number> <body-file>
 #   ap_gh_issue_close <number> <comment>
+
+if [[ -z ${GH_REPO:-} ]]; then
+  echo "gh-real: GH_REPO is required (owner/name of the fork); without it gh may resolve the upstream repository" >&2
+  return 2
+fi
 
 # 通道对应的 release tag 形状：alpha-ap.<日期>.<N> 与 v<X.Y.Z>-ap.<日期>.<N>
 ap_gh_tag_regex() {

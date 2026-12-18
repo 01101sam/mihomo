@@ -40,6 +40,11 @@ permissions:
   issues: write
   actions: write
 
+env:
+  # 所有 gh 调用都明确指向 fork 自己，不让 gh 在 fork 里默认选上游父仓库
+  # （ap-channel.yml 是被调用的工作流，拿不到这里的 env，那边另设一份）
+  GH_REPO: ${{ github.repository }}
+
 # 同一时间只跑一个同步：两个同步同时推 ap/* 会互相覆盖。排队的不取消，已经在跑的跑完。
 concurrency:
   group: ap-sync
@@ -56,7 +61,6 @@ jobs:
       - name: Disable foreign workflows
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           gh workflow list --all --json id,path,state \
             --jq '.[] | select(.state == "active") | select(.path | test("^\\.github/workflows/ap-") | not) | .id' |

@@ -11,6 +11,8 @@
 # 推送用 actions/checkout 写入的凭据：AP_SYNC_TOKEN，没有时是 GITHUB_TOKEN，见 ap-sync.yml 开头。
 #
 # 环境变量：
+#   GH_REPO           fork 的 owner/name，必填（gh-real.sh 缺它会拒绝加载，退出码 2）。
+#                     本脚本会加 upstream 远端，不显式指定的话 gh 会把上游当成默认仓库
 #   AP_FORCE          true 时无条件构建
 #   AP_GH_LIB         GitHub API 适配层，默认同目录的 gh-real.sh（测试里换成 fake）
 #   AP_UPSTREAM_URL   没有 upstream 远端时用它添加，默认 MetaCubeX/mihomo

@@ -359,29 +359,15 @@ check 'too many patches: pushes nothing' "$before" "$(snap)"
 
 # ============================================================ B. gh-real.sh 对 gh 命令的使用
 echo '== B gh-real.sh（假 gh 命令）'
+# 假 gh（gh-stub.sh）像真 gh 一样先解析目标仓库，状态按仓库分目录存放
 stub=$tmp/stub
 mkdir -p "$stub/bin"
-cat >"$stub/bin/gh" <<'STUB'
-#!/usr/bin/env bash
-# 假 gh：记录调用，按子命令返回 $STUB_DIR 下的预置数据；支持 --jq
-echo "gh $*" >>"$STUB_DIR/calls.log"
-args=("$@")
-jqexpr=
-for ((i = 0; i < ${#args[@]}; i++)); do
-  [[ ${args[i]} == --jq ]] && jqexpr=${args[i + 1]}
-done
-emit() { if [[ -n $jqexpr ]]; then jq -r "$jqexpr" <"$1"; else cat "$1"; fi; }
-case "$1 $2" in
-  "release list") emit "$STUB_DIR/releases.json" ;;
-  "release download") cat "$STUB_DIR/asset-$3.json" ;;
-  "issue list") emit "$STUB_DIR/issues.json" ;;
-  "issue create") echo "https://github.com/o/r/issues/42" ;;
-  *) ;;
-esac
-STUB
-chmod +x "$stub/bin/gh"
+install -m 755 "$here/gh-stub.sh" "$stub/bin/gh"
 export STUB_DIR=$stub
-cat >"$stub/releases.json" <<'JSON'
+export GH_REPO=o/r
+sdir=$stub/repos/o__r
+mkdir -p "$sdir"
+cat >"$sdir/releases.json" <<'JSON'
 [
   {"tagName":"alpha-ap.20261218.9","isDraft":true,"createdAt":"2026-12-18T09:00:00Z"},
   {"tagName":"v1.10.1-ap.20261218.1","isDraft":false,"createdAt":"2026-12-18T08:00:00Z"},
@@ -390,9 +376,9 @@ cat >"$stub/releases.json" <<'JSON'
   {"tagName":"v1.10.1","isDraft":false,"createdAt":"2026-12-18T10:00:00Z"}
 ]
 JSON
-echo '{"version":"alpha-ap.20261218.2"}' >"$stub/asset-alpha-ap.20261218.2.json"
-echo '{"version":"v1.10.1-ap.20261218.1"}' >"$stub/asset-v1.10.1-ap.20261218.1.json"
-cat >"$stub/issues.json" <<'JSON'
+echo '{"version":"alpha-ap.20261218.2"}' >"$sdir/asset-alpha-ap.20261218.2.json"
+echo '{"version":"v1.10.1-ap.20261218.1"}' >"$sdir/asset-v1.10.1-ap.20261218.1.json"
+cat >"$sdir/issues.json" <<'JSON'
 [
   {"number":7,"title":"[ap-sync:stable] 补丁与上游 v1.10.1 冲突"},
   {"number":5,"title":"[ap-sync:alpha] 补丁与上游 Alpha 冲突"},
@@ -413,10 +399,18 @@ check 'issue_find only returns open issues of the channel' $'5\n3' "$(ap_gh_issu
 check 'issue_find(stable)' 7 "$(ap_gh_issue_find stable)"
 : >"$STUB_DIR/calls.log"
 echo body >"$tmp/body.md"
-check 'issue_open returns the new issue number' 42 "$(ap_gh_issue_open alpha 'title x' "$tmp/body.md")"
+check 'issue_open returns the new issue number' 8 "$(ap_gh_issue_open alpha 'title x' "$tmp/body.md")"
 check_contains 'issue_open creates the label first (idempotent)' 'gh label create ap-sync' "$(sed -n 1p "$STUB_DIR/calls.log")"
 check_contains 'issue_open labels the issue' '--label ap-sync' "$(sed -n 2p "$STUB_DIR/calls.log")"
+ap_gh_issue_comment 8 "$tmp/body.md"
+ap_gh_issue_close 8 'done'
 PATH=$old_path
+check 'every gh call of gh-real.sh went to GH_REPO' o/r "$(awk '{print $1}' "$STUB_DIR/repos.log" | sort -u)"
+check 'the repo log is not empty (the check above looked at real calls)' true "$([[ $(wc -l <"$STUB_DIR/repos.log") -ge 8 ]] && echo true || echo false)"
+guard_rc=0
+guard_err=$(env -u GH_REPO bash -c 'source "$1"' _ "$ap/gh-real.sh" 2>&1) || guard_rc=$?
+check 'gh-real.sh refuses to load without GH_REPO' 2 "$guard_rc"
+check_contains 'the refusal names GH_REPO' 'GH_REPO is required' "$guard_err"
 
 # ============================================================ C. release.sh
 echo '== C release.sh（假 gh 命令）'
@@ -428,13 +422,17 @@ mkdist() {
   done
 }
 calls=
-run_release() { # run_release <通道> <dist> <releases.json 内容>
-  local record
-  record=$(jq -nc --arg c "$1" '{channel: $c, version: ($c + "-ver"), upstreamRef: "r", upstreamSha: "u", patchIds: ["p1"], builtSha: "b0b0", extra: "dropped"}')
-  printf '%s' "$3" >"$stub/releases.json"
+run_release() { # run_release <通道> <dist> <releases.json 内容> [<已发布 release 的 ap-release.json，默认和这次的 record 一致> [VAR=值 ...]]
+  local channel=$1 dist=$2 releases=$3 published=${4-} record
+  shift $(($# < 4 ? $# : 4))
+  record=$(jq -nc --arg c "$channel" '{channel: $c, version: ($c + "-ver"), upstreamRef: "r", upstreamSha: "u", patchIds: ["p1"], builtSha: "b0b0", extra: "dropped"}')
+  [[ -n $published ]] || published=$(jq '{channel, version, upstreamRef, upstreamSha, patchIds, builtSha}' <<<"$record")
+  printf '%s' "$releases" >"$sdir/releases.json"
+  printf '%s' "$published" >"$sdir/asset-$channel-ver.json"
   : >"$stub/calls.log"
+  : >"$stub/repos.log"
   rc=0
-  PATH=$stub/bin:$PATH AP_RECORD=$record "$ap/release.sh" "$2" >"$tmp/rel.out" 2>&1 || rc=$?
+  env PATH="$stub/bin:$PATH" AP_RECORD="$record" "$@" "$ap/release.sh" "$dist" >"$tmp/rel.out" 2>&1 || rc=$?
   calls=$(<"$stub/calls.log")
 }
 mkdist "$tmp/dist1"
@@ -446,6 +444,7 @@ check_contains 'alpha create passes --prerelease' '--prerelease' "$(grep 'releas
 check_contains 'alpha create uploads the sums and the record last' "$tmp/dist1/SHA256SUMS $tmp/dist1/ap-release.json" "$calls"
 check 'alpha is published last, not latest, still prerelease' \
   'gh release edit alpha-ver --draft=false --prerelease=true --latest=false' "$(tail -n1 <<<"$calls")"
+check 'every gh call of release.sh went to GH_REPO' o/r "$(awk '{print $1}' "$stub/repos.log" | sort -u)"
 check 'ap-release.json keeps exactly the schema fields' \
   '["builtSha","channel","patchIds","upstreamRef","upstreamSha","version"]' "$(jq -c 'keys' "$tmp/dist1/ap-release.json")"
 check 'SHA256SUMS verifies all five assets' 5 "$(cd "$tmp/dist1" && sha256sum -c SHA256SUMS 2>&1 | grep -c ': OK')"
@@ -467,6 +466,91 @@ rm "$tmp/dist5/mihomo-darwin-arm64.gz"
 run_release alpha "$tmp/dist5" '[]'
 check 'missing asset fails' 1 "$rc"
 check 'missing asset publishes nothing' '' "$(grep -E 'release (create|edit|delete)' <<<"$calls" || true)"
+mkdist "$tmp/dist6"
+run_release alpha "$tmp/dist6" '[{"tagName":"alpha-ver","isDraft":false}]' \
+  '{"channel":"alpha","version":"alpha-ver","upstreamRef":"r","upstreamSha":"u","patchIds":["p0"],"builtSha":"a1a1"}'
+check 'published with a different record: fails instead of "nothing to do"' 1 "$rc"
+check_contains 'published with a different record: says so' 'already published with a different ap-release.json' "$(<"$tmp/rel.out")"
+check 'published with a different record: creates nothing' '' "$(grep -E 'release (create|edit|delete)' <<<"$calls" || true)"
+mkdist "$tmp/dist7"
+run_release alpha "$tmp/dist7" '[]' '' GH_REPO=
+check 'release.sh without GH_REPO fails' 1 "$rc"
+check_contains 'release.sh without GH_REPO says why' 'GH_REPO is required' "$(<"$tmp/rel.out")"
+check 'release.sh without GH_REPO calls gh never' '' "$calls"
+
+# ============================================================ D. 端到端：真的 gh-real.sh 加会解析仓库的假 gh
+# 线上事故的复现：fork 里同一天已发布 alpha-ap.<日期>.1，补丁变了。ap-sync.sh 加了 upstream 远端，
+# gh 不显式指定仓库就把上游当默认仓库，查不到 fork 的 release，于是又分到 .1，release 阶段发现已发布而什么都不做。
+echo '== D gh 必须指向 fork，不能落到上游'
+unset GH_REPO
+make_world e
+add_patches
+fork_repo=$(basename "$w")/fork
+up_repo=$(basename "$w")/upstream
+gh_dir=$w/gh
+fork_state=$gh_dir/repos/${fork_repo/\//__}
+up_state=$gh_dir/repos/${up_repo/\//__}
+mkdir -p "$fork_state" "$up_state"
+# 上游仓库的 release 里没有 alpha-ap.* ；fork 里同一天已发布 .1，记录里的补丁和现在不同
+echo '[{"tagName":"Prerelease-Alpha","isDraft":false,"createdAt":"2024-08-12T17:01:02Z"},{"tagName":"v1.10.0","isDraft":false,"createdAt":"2026-12-12T09:47:27Z"}]' >"$up_state/releases.json"
+echo '[{"tagName":"alpha-ap.20261218.1","isDraft":false,"createdAt":"2026-12-18T15:01:05Z"}]' >"$fork_state/releases.json"
+jq -nc --arg sha "$(up_sha Alpha)" \
+  '{channel: "alpha", version: "alpha-ap.20261218.1", upstreamRef: "Alpha", upstreamSha: $sha, patchIds: ["old-patch-id"], builtSha: "a2814186"}' \
+  >"$fork_state/asset-alpha-ap.20261218.1.json"
+run_sync_gh() { # run_sync_gh <通道> [VAR=值 ...]：用真的 gh-real.sh；PATH 里是假 gh，只有 fork 可写；默认 GH_REPO 指向 fork
+  local ch=$1
+  shift
+  run_sync "$ch" AP_GH_LIB= STUB_DIR="$gh_dir" STUB_READONLY="$up_repo" GH_REPO="$fork_repo" GH_TOKEN=x \
+    PATH="$stub/bin:$PATH" AP_UPSTREAM_URL="$w/upstream.git" "$@"
+}
+gh_repos() { awk '{print $1}' "$gh_dir/repos.log" | sort -u; }
+
+(cd "$w/work" && PATH=$stub/bin:$PATH STUB_DIR=$gh_dir GH_REPO= gh release list >/dev/null)
+check 'the fake gh resolves to upstream when GH_REPO is unset (the production failure)' "$up_repo release" "$(tail -n1 "$gh_dir/repos.log" | cut -d' ' -f1,2)"
+git -C "$w/work" remote rename upstream parent
+(cd "$w/work" && PATH=$stub/bin:$PATH STUB_DIR=$gh_dir GH_REPO= gh release list >/dev/null)
+check 'the fake gh resolves to origin when there is no upstream remote (why release.sh was fine)' "$fork_repo release" "$(tail -n1 "$gh_dir/repos.log" | cut -d' ' -f1,2)"
+git -C "$w/work" remote rename parent upstream
+: >"$gh_dir/repos.log"
+
+before=$(snap)
+run_sync_gh alpha GH_REPO=
+check 'without GH_REPO ap-sync.sh exits 2' 2 "$rc"
+check_contains 'without GH_REPO it says why' 'GH_REPO is required' "$stderr"
+check 'without GH_REPO gh is never called' 0 "$(wc -l <"$gh_dir/repos.log" | tr -d ' ')"
+check 'without GH_REPO nothing is pushed' "$before" "$(snap)"
+
+run_sync_gh alpha
+check 'fork already has .1 with other patches: sync exits 0' 0 "$rc"
+check 'fork already has .1 with other patches: builds' true "$out_build"
+check 'fork already has .1 with other patches: the new build is .2, not .1 again' alpha-ap.20261218.2 "$(rec .version)"
+check 'fork already has .1 with other patches: every gh call went to the fork' "$fork_repo" "$(gh_repos)"
+
+sed -i '5s/.*/line 05 upstream/' "$w/seed/core.txt"
+commit_seed 'U4 touches the patched line'
+seed_push
+run_sync_gh alpha
+check 'conflict: exits 10' 10 "$rc"
+check 'conflict: the issue is opened in the fork' 1 "$(jq 'length' "$fork_state/issues.json")"
+check 'conflict: the label is created in the fork' ap-sync "$(<"$fork_state/labels")"
+check 'conflict: no gh call reaches the upstream repo' 0 "$(grep -c "^$up_repo " "$gh_dir/repos.log" || true)"
+run_sync_gh alpha
+check 'second conflict run comments on the fork issue' 1 "$(jq 'length' "$fork_state/issues.json")"
+check_contains 'the comment landed in the fork' core.txt "$(<"$fork_state/issue-1.comments")"
+check 'second conflict run still stays inside the fork' "$fork_repo" "$(gh_repos)"
+
+# ============================================================ E. 工作流只能把 GH_REPO 设成 fork 自己
+echo '== E workflow 的 GH_REPO'
+wfdir=$(dirname "$ap")/workflows
+wf_env() { # wf_env <文件> <键>：打印顶层 env 块里该键的值
+  awk -v k="$2" '/^env:/ { in_env = 1; next } /^[^ #]/ { in_env = 0 } in_env && $1 == k ":" { sub(/^[^:]*:[ ]*/, ""); print; exit }' "$1"
+}
+for wf in ap-sync ap-channel; do
+  # shellcheck disable=SC2016 # 工作流表达式，不是 shell 变量
+  check "$wf.yml sets GH_REPO from github.repository for every job" '${{ github.repository }}' "$(wf_env "$wfdir/$wf.yml" GH_REPO)"
+done
+# shellcheck disable=SC2016
+check 'no workflow points GH_REPO anywhere else' '' "$(grep -h 'GH_REPO:' "$wfdir"/ap-*.yml | grep -v 'GH_REPO: ${{ github.repository }}$' || true)"
 
 echo
 printf '%d passed, %d failed\n' "$pass" "$fail"
