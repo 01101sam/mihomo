@@ -10,6 +10,14 @@ affordable-proxy 用这组子命令替代 `sing-box tools fetch`、`sing-box che
 - 退出码：0 成功；1 执行失败（网络、文件、配置内容）；2 参数或输入不合法。
 - 参数可以和位置参数交错，例如 URL 写在最前面也可以。
 
+## 相对上游的行为补丁
+
+这些补丁改的是 mihomo 主程序的行为，不需要子命令：
+
+- **CONNECT 拨号后才回 200**（http 监听器、mixed 监听器的 HTTP 分支，包括 `listeners[]` 里的 http / mixed）：路由并拨号成功后才写 `HTTP/1.x 200 Connection established`；拨号失败回 `502 Bad Gateway`，规则命中 REJECT / REJECT-DROP（或自定义的 reject 型出站）回 `403 Forbidden`，正文为空，随后关闭连接。拨号失败前上游的重试逻辑不变，本地端口拒绝连接时大约 3 秒后才回 502。例外：开启了 sniffer 时仍在嗅探前先回 200（嗅探要读客户端首包，客户端收到 200 才会发）。对需要握手的出站（vmess、vless 等 early conn），"拨号成功"只代表连上了节点服务器。
+- **监听失败退出**：设置环境变量 `AP_EXIT_ON_LISTEN_ERROR=1` 时，任何监听器（`port`、`socks-port`、`mixed-port`、`listeners[]`、tun 等）绑定失败，都会把原始错误写到 stderr（例如 `Start Mixed(http+socks) server error: listen tcp 127.0.0.1:7890: bind: address already in use`）并以退出码 1 退出。启动和热重载都适用。不设置时和上游一样只记日志、继续运行。
+- **HTTP 入站认证一律 407**：凭据缺失、用户名不存在、密码错误、格式错误都回 `407 Proxy Authentication Required` 并带 `Proxy-Authenticate: Basic`（上游对错误凭据回 403）。
+
 ## fetch
 
 ```
