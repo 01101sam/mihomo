@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -100,5 +101,15 @@ func ParseProxyProvider(name string, mapping map[string]any, tunnel C.Tunnel) (P
 
 	interval := time.Duration(uint(schema.Interval)) * time.Second
 
-	return NewProxySetProvider(name, interval, schema.Payload, parser, vehicle, hc)
+	return NewProxySetProvider(name, interval, schema.Payload, parser, vehicle, hc, mappingHash(mapping))
+}
+
+// mappingHash 是 provider 配置的哈希。json.Marshal 按键排序，同样的配置得到同样的哈希。
+// 序列化失败时返回无效的哈希，它和任何哈希都不相等，重载时按“配置变了”处理。
+func mappingHash(mapping map[string]any) utils.HashType {
+	buf, err := json.Marshal(mapping)
+	if err != nil {
+		return utils.HashType{}
+	}
+	return utils.MakeHash(buf)
 }
