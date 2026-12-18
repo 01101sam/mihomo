@@ -108,11 +108,14 @@ func (rw nopConn) ReadBuffer(buffer *buf.Buffer) error { return io.EOF }
 func (rw nopConn) Write(b []byte) (int, error)          { return 0, io.EOF }
 func (rw nopConn) WriteBuffer(buffer *buf.Buffer) error { return io.EOF }
 func (rw nopConn) Close() error                         { return nil }
-func (rw nopConn) LocalAddr() net.Addr                  { return nil }
-func (rw nopConn) RemoteAddr() net.Addr                 { return nil }
-func (rw nopConn) SetDeadline(time.Time) error          { return nil }
-func (rw nopConn) SetReadDeadline(time.Time) error      { return nil }
-func (rw nopConn) SetWriteDeadline(time.Time) error     { return nil }
+
+// Rejected 标记这是拒绝型出站返回的连接，隧道据此给 HTTP CONNECT 回 403
+func (rw nopConn) Rejected() bool                   { return true }
+func (rw nopConn) LocalAddr() net.Addr              { return nil }
+func (rw nopConn) RemoteAddr() net.Addr             { return nil }
+func (rw nopConn) SetDeadline(time.Time) error      { return nil }
+func (rw nopConn) SetReadDeadline(time.Time) error  { return nil }
+func (rw nopConn) SetWriteDeadline(time.Time) error { return nil }
 
 var udpAddrIPv4Unspecified = &net.UDPAddr{IP: net.IPv4zero, Port: 0}
 
@@ -143,8 +146,11 @@ func (rw dropConn) ReadBuffer(buffer *buf.Buffer) error {
 func (rw dropConn) Write(b []byte) (int, error)          { return 0, io.EOF }
 func (rw dropConn) WriteBuffer(buffer *buf.Buffer) error { return io.EOF }
 func (rw dropConn) Close() error                         { return nil }
-func (rw dropConn) LocalAddr() net.Addr                  { return nil }
-func (rw dropConn) RemoteAddr() net.Addr                 { return nil }
-func (rw dropConn) SetDeadline(time.Time) error          { return nil }
-func (rw dropConn) SetReadDeadline(time.Time) error      { return nil }
-func (rw dropConn) SetWriteDeadline(time.Time) error     { return nil }
+
+// Rejected 标记这是拒绝型出站返回的连接，隧道据此给 HTTP CONNECT 回 403
+func (rw dropConn) Rejected() bool                   { return true }
+func (rw dropConn) LocalAddr() net.Addr              { return nil }
+func (rw dropConn) RemoteAddr() net.Addr             { return nil }
+func (rw dropConn) SetDeadline(time.Time) error      { return nil }
+func (rw dropConn) SetReadDeadline(time.Time) error  { return nil }
+func (rw dropConn) SetWriteDeadline(time.Time) error { return nil }
