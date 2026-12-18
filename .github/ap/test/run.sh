@@ -505,10 +505,10 @@ run_sync_gh() { # run_sync_gh <通道> [VAR=值 ...]：用真的 gh-real.sh；PA
 }
 gh_repos() { awk '{print $1}' "$gh_dir/repos.log" | sort -u; }
 
-(cd "$w/work" && PATH=$stub/bin:$PATH STUB_DIR=$gh_dir GH_REPO= gh release list >/dev/null)
+(cd "$w/work" && PATH=$stub/bin:$PATH STUB_DIR=$gh_dir GH_REPO='' gh release list >/dev/null)
 check 'the fake gh resolves to upstream when GH_REPO is unset (the production failure)' "$up_repo release" "$(tail -n1 "$gh_dir/repos.log" | cut -d' ' -f1,2)"
 git -C "$w/work" remote rename upstream parent
-(cd "$w/work" && PATH=$stub/bin:$PATH STUB_DIR=$gh_dir GH_REPO= gh release list >/dev/null)
+(cd "$w/work" && PATH=$stub/bin:$PATH STUB_DIR=$gh_dir GH_REPO='' gh release list >/dev/null)
 check 'the fake gh resolves to origin when there is no upstream remote (why release.sh was fine)' "$fork_repo release" "$(tail -n1 "$gh_dir/repos.log" | cut -d' ' -f1,2)"
 git -C "$w/work" remote rename parent upstream
 : >"$gh_dir/repos.log"
