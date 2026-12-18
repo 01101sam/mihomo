@@ -2,13 +2,13 @@ package provider
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/netip"
 
 	"github.com/metacubex/mihomo/component/cidr"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
-	"github.com/metacubex/mihomo/log"
 
 	"go4.org/netipx"
 )
@@ -41,14 +41,13 @@ func (i *ipcidrStrategy) Reset() {
 	i.count = 0
 }
 
-func (i *ipcidrStrategy) Insert(rule string) {
+func (i *ipcidrStrategy) Insert(rule string) error {
 	//err := i.trie.AddIpCidrForString(rule)
-	err := i.cidrSet.AddIpCidrForString(rule)
-	if err != nil {
-		log.Warnln("invalid Ipcidr:[%s]", rule)
-	} else {
-		i.count++
+	if err := i.cidrSet.AddIpCidrForString(rule); err != nil {
+		return fmt.Errorf("invalid Ipcidr:[%s]", rule)
 	}
+	i.count++
+	return nil
 }
 
 func (i *ipcidrStrategy) FinishInsert() {
