@@ -125,6 +125,7 @@ type proxySetProvider struct {
 	baseProvider
 	*resource.Fetcher[[]C.Proxy]
 	subscriptionInfo *SubscriptionInfo
+	configHash       utils.HashType
 }
 
 func (pp *proxySetProvider) MarshalJSON() ([]byte, error) {
@@ -153,21 +154,40 @@ func (pp *proxySetProvider) Initial() error {
 	if err := pp.baseProvider.Initial(); err != nil {
 		return err
 	}
+	previous, gen := beginInitial(pp.Name(), pp)
 	_, err := pp.Fetcher.Initial()
 	if err != nil {
+		// 还没有可用的内容。之后拉取成功时 onUpdate 会记下它。
+		finishInitial(pp.Name(), pp, gen, initialState{})
 		return err
 	}
 	if subscriptionInfo := cachefile.Cache().GetSubscriptionInfo(pp.Name()); subscriptionInfo != "" {
 		pp.subscriptionInfo = NewSubscriptionInfo(subscriptionInfo)
 	}
-	pp.closeAllConnections()
+	if !previous.equal(finishInitial(pp.Name(), pp, gen, pp.state())) {
+		pp.closeAllConnections()
+	}
 	return nil
 }
 
+func (pp *proxySetProvider) state() initialState {
+	return initialState{config: pp.configHash, content: pp.Fetcher.Hash()}
+}
+
+// onUpdate 是 Fetcher 的回调，每次内容变化时调用。
+func (pp *proxySetProvider) onUpdate(proxies []C.Proxy) {
+	pp.setProxies(proxies)
+	rememberUpdate(pp.Name(), pp, pp.state())
+}
+
 func (pp *proxySetProvider) closeAllConnections() {
+	closeConnectionsOf(pp.Name())
+}
+
+func closeConnectionsOf(name string) {
 	statistic.DefaultManager.Range(func(c statistic.Tracker) bool {
 		for _, chain := range c.ProviderChains() {
-			if chain == pp.Name() {
+			if chain == name {
 				_ = c.Close()
 				break
 			}
@@ -181,13 +201,14 @@ func (pp *proxySetProvider) Close() error {
 	return pp.Fetcher.Close()
 }
 
-func NewProxySetProvider(name string, interval time.Duration, payload []map[string]any, parser resource.Parser[[]C.Proxy], vehicle P.Vehicle, hc *HealthCheck) (*ProxySetProvider, error) {
+func NewProxySetProvider(name string, interval time.Duration, payload []map[string]any, parser resource.Parser[[]C.Proxy], vehicle P.Vehicle, hc *HealthCheck, configHash utils.HashType) (*ProxySetProvider, error) {
 	pd := &proxySetProvider{
 		baseProvider: baseProvider{
 			name:        name,
 			proxies:     []C.Proxy{},
 			healthCheck: hc,
 		},
+		configHash: configHash,
 	}
 
 	if len(payload) > 0 { // using as fallback proxies
@@ -205,7 +226,7 @@ func NewProxySetProvider(name string, interval time.Duration, payload []map[stri
 		hc.setProxies(proxies)
 	}
 
-	fetcher := resource.NewFetcher[[]C.Proxy](name, interval, vehicle, nil, parser, pd.setProxies)
+	fetcher := resource.NewFetcher[[]C.Proxy](name, interval, vehicle, nil, parser, pd.onUpdate)
 	pd.Fetcher = fetcher
 	if httpVehicle, ok := vehicle.(*resource.HTTPVehicle); ok {
 		httpVehicle.SetInRead(func(resp *http.Response) {
