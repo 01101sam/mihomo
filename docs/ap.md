@@ -31,3 +31,25 @@ mihomo ap fetch -d <dir> -f <config> -p <proxy|group> [--timeout 15s] <url>
 ```sh
 mihomo ap fetch -d /tmp/probe -f /tmp/probe/config.yaml -p node-1 https://www.cloudflare.com/cdn-cgi/trace
 ```
+
+## match
+
+```
+mihomo ap match --regex <pattern> [host...]
+mihomo ap match --rule-provider <path> --behavior domain|ipcidr|classical [--format yaml|text|mrs] [host...]
+```
+
+判断主机是否命中一条 DOMAIN-REGEX 规则或一个规则集文件，匹配逻辑与路由时相同（同一个解析器、同一个匹配函数）。
+
+- `--regex` 和 `--rule-provider` 必须二选一。`--format` 默认 `yaml`，与 rule-providers 的默认值一致。
+- 主机写在参数里；没有参数时从 stdin 读，每行一个，空行忽略。主机可以带端口（`host:443`），不带时端口按 0 处理。
+- 每个主机输出一行 JSON：`{"host":"a.example.com","matched":true}`，顺序与输入相同。
+- 不做 DNS 解析、不查进程：IP 类规则（IP-CIDR 等）只对写成 IP 的主机生效，PROCESS-NAME 等规则不会命中。
+- 非法正则、规则集里有无法解析的条目（路由时会告警后丢弃）、参数错误：退出码 2，stdout 为空，stderr 写原因；规则集错误逐条输出并带行号，例如 `rules.txt: line 2: invalid domain "bad/domain": slash is not allowed`。保存前可以用它校验用户输入的正则。
+
+示例：
+
+```sh
+mihomo ap match --regex '^(.+\.)?example\.com$' example.com a.example.com
+printf 'a.example.com\nother.test\n' | mihomo ap match --rule-provider ./rules/ads.txt --behavior domain --format text
+```
