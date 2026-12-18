@@ -188,7 +188,10 @@ func authenticate(request *http.Request, authenticator auth.Authenticator) (resp
 	authed := authenticator == nil || (err == nil && authenticator.Verify(user, pass))
 	if !authed {
 		log.Infoln("Auth failed from %s", request.RemoteAddr)
-		return responseWith(request, http.StatusForbidden), user
+		// 凭据错误和缺失一样回 407（上游回 403），客户端可以据此重新提供凭据
+		resp = responseWith(request, http.StatusProxyAuthRequired)
+		resp.Header.Set("Proxy-Authenticate", "Basic")
+		return resp, user
 	}
 	log.Debugln("Auth success from %s -> %s", request.RemoteAddr, user)
 	return
