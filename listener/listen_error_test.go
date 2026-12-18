@@ -12,7 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const busyPortEnv = "AP_TEST_BUSY_PORT"
+const (
+	busyPortEnv = "AP_TEST_BUSY_PORT"
+	startedEnv  = "AP_TEST_STARTED"
+)
 
 // TestListenErrorHelper 只在子进程里运行：在已被占用的端口上启动 mixed 监听器
 func TestListenErrorHelper(t *testing.T) {
@@ -21,13 +24,16 @@ func TestListenErrorHelper(t *testing.T) {
 		t.Skip("helper for TestExitOnListenError")
 	}
 	p, _ := strconv.Atoi(port)
+	if os.Getenv(startedEnv) == "1" {
+		MarkStarted() // 模拟热重载：第一次应用配置已经完成
+	}
 	ReCreateMixed(p, tunnel.Tunnel)
 	os.Exit(0) // 没有退出说明监听失败被忽略了
 }
 
-func runHelper(t *testing.T, port int, exitOnError bool) (int, string) {
+func runHelper(t *testing.T, port int, exitOnError bool, extraEnv ...string) (int, string) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestListenErrorHelper$")
-	cmd.Env = append(os.Environ(), busyPortEnv+"="+strconv.Itoa(port))
+	cmd.Env = append(append(os.Environ(), busyPortEnv+"="+strconv.Itoa(port)), extraEnv...)
 	if exitOnError {
 		cmd.Env = append(cmd.Env, ExitOnListenErrorEnv+"=1")
 	}
@@ -48,4 +54,7 @@ func TestExitOnListenError(t *testing.T) {
 
 	code, out = runHelper(t, port, false)
 	require.Equal(t, 0, code, out)
+
+	code, out = runHelper(t, port, true, startedEnv+"=1")
+	require.Equal(t, 0, code, "a listen error after the first apply only logs: "+out)
 }
