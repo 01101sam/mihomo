@@ -111,7 +111,7 @@ func ReCreateHTTP(port int, tunnel C.Tunnel) {
 	var err error
 	defer func() {
 		if err != nil {
-			log.Errorln("Start HTTP server error: %s", err.Error())
+			listenError("Start HTTP server error: %s", err.Error())
 		}
 	}()
 
@@ -131,7 +131,7 @@ func ReCreateHTTP(port int, tunnel C.Tunnel) {
 
 	httpListener, err = http.New(addr, tunnel)
 	if err != nil {
-		log.Errorln("Start HTTP server error: %s", err.Error())
+		listenError("Start HTTP server error: %s", err.Error())
 		return
 	}
 
@@ -145,7 +145,7 @@ func ReCreateSocks(port int, tunnel C.Tunnel) {
 	var err error
 	defer func() {
 		if err != nil {
-			log.Errorln("Start SOCKS server error: %s", err.Error())
+			listenError("Start SOCKS server error: %s", err.Error())
 		}
 	}()
 
@@ -204,7 +204,7 @@ func ReCreateRedir(port int, tunnel C.Tunnel) {
 	var err error
 	defer func() {
 		if err != nil {
-			log.Errorln("Start Redir server error: %s", err.Error())
+			listenError("Start Redir server error: %s", err.Error())
 		}
 	}()
 
@@ -250,7 +250,7 @@ func ReCreateShadowSocks(shadowSocksConfig string, tunnel C.Tunnel) {
 	var err error
 	defer func() {
 		if err != nil {
-			log.Errorln("Start ShadowSocks server error: %s", err.Error())
+			listenError("Start ShadowSocks server error: %s", err.Error())
 		}
 	}()
 
@@ -304,7 +304,7 @@ func ReCreateVmess(vmessConfig string, tunnel C.Tunnel) {
 	var err error
 	defer func() {
 		if err != nil {
-			log.Errorln("Start Vmess server error: %s", err.Error())
+			listenError("Start Vmess server error: %s", err.Error())
 		}
 	}()
 
@@ -360,7 +360,7 @@ func ReCreateTuic(config LC.TuicServer, tunnel C.Tunnel) {
 	var err error
 	defer func() {
 		if err != nil {
-			log.Errorln("Start Tuic server error: %s", err.Error())
+			listenError("Start Tuic server error: %s", err.Error())
 		}
 	}()
 
@@ -401,7 +401,7 @@ func ReCreateTProxy(port int, tunnel C.Tunnel) {
 	var err error
 	defer func() {
 		if err != nil {
-			log.Errorln("Start TProxy server error: %s", err.Error())
+			listenError("Start TProxy server error: %s", err.Error())
 		}
 	}()
 
@@ -447,7 +447,7 @@ func ReCreateMixed(port int, tunnel C.Tunnel) {
 	var err error
 	defer func() {
 		if err != nil {
-			log.Errorln("Start Mixed(http+socks) server error: %s", err.Error())
+			listenError("Start Mixed(http+socks) server error: %s", err.Error())
 		}
 	}()
 
@@ -507,7 +507,7 @@ func ReCreateTun(tunConf LC.Tun, tunnel C.Tunnel) {
 	var err error
 	defer func() {
 		if err != nil {
-			log.Errorln("Start TUN listening error: %s", err.Error())
+			listenError("Start TUN listening error: %s", err.Error())
 			tunConf.Enable = false
 		}
 	}()
@@ -607,7 +607,7 @@ func PatchTunnel(tunnels []LC.Tunnel, tunnel C.Tunnel) {
 		if elm.network == "tcp" {
 			l, err := LT.New(elm.addr, elm.target, elm.proxy, lc, tunnel)
 			if err != nil {
-				log.Errorln("Start tunnel %s error: %s", elm.target, err.Error())
+				listenError("Start tunnel %s error: %s", elm.target, err.Error())
 				continue
 			}
 			tunnelTCPListeners[key] = l
@@ -615,7 +615,7 @@ func PatchTunnel(tunnels []LC.Tunnel, tunnel C.Tunnel) {
 		} else {
 			l, err := LT.NewUDP(elm.addr, elm.target, elm.proxy, lc, tunnel)
 			if err != nil {
-				log.Errorln("Start tunnel %s error: %s", elm.target, err.Error())
+				listenError("Start tunnel %s error: %s", elm.target, err.Error())
 				continue
 			}
 			tunnelUDPListeners[key] = l
@@ -637,7 +637,7 @@ func PatchInboundListeners(newListenerMap map[string]C.InboundListener, tunnel C
 			}
 		}
 		if err := newListener.Listen(tunnel); err != nil {
-			log.Errorln("Listener %s listen err: %s", name, err.Error())
+			listenError("Listener %s listen err: %s", name, err.Error())
 			continue
 		}
 		inboundListeners[name] = newListener
