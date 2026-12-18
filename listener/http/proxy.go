@@ -66,12 +66,8 @@ func HandleConn(c net.Conn, tunnel C.Tunnel, store auth.AuthStore, additions ...
 
 		if trusted {
 			if request.Method == http.MethodConnect {
-				// Manual writing to support CONNECT for http 1.0 (workaround for uplay client)
-				if _, err = fmt.Fprintf(conn, "HTTP/%d.%d %03d %s\r\n\r\n", request.ProtoMajor, request.ProtoMinor, http.StatusOK, "Connection established"); err != nil {
-					break // close connection
-				}
-
-				tunnel.HandleTCPConn(inbound.NewHTTPS(request, conn, additions...))
+				// 隧道路由并拨号之后才经 RespondConnect 回复 200 或错误码
+				tunnel.HandleTCPConn(inbound.NewHTTPS(request, &connectConn{BufferedConn: conn, request: request}, additions...))
 
 				return // hijack connection
 			}
@@ -148,6 +144,37 @@ func HandleConn(c net.Conn, tunnel C.Tunnel, store auth.AuthStore, additions ...
 	}
 
 	_ = conn.Close()
+}
+
+// connectConn 是等待隧道给出拨号结果的 CONNECT 连接
+type connectConn struct {
+	*N.BufferedConn
+	request   *http.Request
+	responded bool
+}
+
+// RespondConnect implements C.ConnectResponder
+func (c *connectConn) RespondConnect(result C.ConnectResult) error {
+	if c.responded {
+		return nil
+	}
+	c.responded = true
+	var err error
+	switch result {
+	case C.ConnectEstablished:
+		// Manual writing to support CONNECT for http 1.0 (workaround for uplay client)
+		_, err = fmt.Fprintf(c.BufferedConn, "HTTP/%d.%d %03d %s\r\n\r\n", c.request.ProtoMajor, c.request.ProtoMinor, http.StatusOK, "Connection established")
+	case C.ConnectRejected:
+		err = writeConnectError(c.BufferedConn, c.request, http.StatusForbidden)
+	default:
+		err = writeConnectError(c.BufferedConn, c.request, http.StatusBadGateway)
+	}
+	return err
+}
+
+func writeConnectError(w io.Writer, request *http.Request, statusCode int) error {
+	_, err := fmt.Fprintf(w, "HTTP/%d.%d %03d %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", request.ProtoMajor, request.ProtoMinor, statusCode, http.StatusText(statusCode))
+	return err
 }
 
 func authenticate(request *http.Request, authenticator auth.Authenticator) (resp *http.Response, user string) {
