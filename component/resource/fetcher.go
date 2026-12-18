@@ -29,6 +29,7 @@ type Fetcher[V any] struct {
 	bundleFile   BundleFile
 	updatedAt    time.Time
 	hash         utils.HashType
+	hashMutex    sync.RWMutex // 保护 hash 的读写。写 hash 的 loadBuf 还持有 loadBufMutex
 	parser       Parser[V]
 	interval     time.Duration
 	onUpdate     func(V)
@@ -51,6 +52,13 @@ func (f *Fetcher[V]) VehicleType() P.VehicleType {
 
 func (f *Fetcher[V]) UpdatedAt() time.Time {
 	return f.updatedAt
+}
+
+// Hash 返回当前生效内容的哈希。
+func (f *Fetcher[V]) Hash() utils.HashType {
+	f.hashMutex.RLock()
+	defer f.hashMutex.RUnlock()
+	return f.hash
 }
 
 func (f *Fetcher[V]) Initial() (V, error) {
@@ -114,7 +122,7 @@ func (f *Fetcher[V]) Initial() (V, error) {
 }
 
 func (f *Fetcher[V]) Update() (V, bool, error) {
-	buf, hash, err := f.vehicle.Read(f.ctx, f.hash)
+	buf, hash, err := f.vehicle.Read(f.ctx, f.Hash())
 	if err != nil {
 		f.backoff.AddAttempt() // add a failed attempt to backoff
 		return lo.Empty[V](), false, err
@@ -157,7 +165,9 @@ func (f *Fetcher[V]) loadBuf(buf []byte, hash utils.HashType, updateFile bool) (
 		}
 	}
 	f.updatedAt = now
+	f.hashMutex.Lock()
 	f.hash = hash
+	f.hashMutex.Unlock()
 
 	if f.onUpdate != nil {
 		f.onUpdate(contents)
