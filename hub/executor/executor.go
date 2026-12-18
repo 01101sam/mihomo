@@ -120,6 +120,7 @@ func ApplyConfig(cfg *config.Config, force bool) {
 	runtime.GC()
 	tunnel.OnRunning()
 	updateUpdater(cfg)
+	listener.MarkStarted()
 
 	resolver.ResetConnection()
 }
