@@ -53,3 +53,23 @@ mihomo ap match --rule-provider <path> --behavior domain|ipcidr|classical [--for
 mihomo ap match --regex '^(.+\.)?example\.com$' example.com a.example.com
 printf 'a.example.com\nother.test\n' | mihomo ap match --rule-provider ./rules/ads.txt --behavior domain --format text
 ```
+
+## check
+
+```
+mihomo ap check -d <dir> -f <config>
+```
+
+校验配置，用来替代 `sing-box check`。成功时退出码 0、没有输出；有任何错误时退出码 1，stderr 每行一条错误。
+
+1. 和 `mihomo -t` 一样完整解析配置（代理、代理组、规则、DNS、listeners 等），失败时输出 `parse config: ...` 并停止。
+2. 所有 `file` 型 proxy-provider 从本地文件加载一遍；节点写错时输出 `proxy provider <名字>: ...`。
+3. 所有 `file` 型和 `inline` 型 rule-provider 严格解析：路由时会告警后丢弃的坏条目，这里逐条报错，带文件路径和行号（inline 是 `payload[下标]`），例如：
+
+   ```
+   rule provider ads: ./rules/ads.txt: line 2: invalid domain "bad/one": slash is not allowed
+   rule provider ads: ./rules/ads.txt: line 4: invalid domain "bad/two": slash is not allowed
+   ```
+
+- 不联网、不监听：`http` 型 provider 跳过，provider 的 `health-check` 被关掉；`mixed-port`、`listeners` 等端口不会绑定，端口被占用也不影响结果。例外：规则用到 GEOIP / GEOSITE 而本地没有 geo 数据文件时，解析配置会像 `mihomo -t` 一样去下载。
+- proxy-provider 初始化时会打开配置目录里的 `cache.db`；如果另一个 mihomo 正在用同一个目录，会等 1 秒后告警并继续，不影响结果。
