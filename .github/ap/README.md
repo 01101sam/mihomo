@@ -59,7 +59,8 @@ actionlint -shellcheck=shellcheck .github/workflows/ap-sync.yml .github/workflow
 
 ## 已知限制
 
-- GITHUB_TOKEN 没有 `workflows` 权限：上游提交里有 `.github/workflows` 改动时，推 Alpha 会被拒绝（退出码 12），要手动同步一次。
+- 推送凭据是仓库 secret `AP_SYNC_TOKEN`（只授权本仓库的 fine-grained PAT，Contents 和 Workflows 读写）。没有它时退回 GITHUB_TOKEN，而 GITHUB_TOKEN 没有 `workflows` 权限：上游提交里有 `.github/workflows` 改动时，推 Alpha 会被拒绝（退出码 12），要手动同步一次。
+- 用 PAT 推送会触发上游自带的 workflow，所以每次同步先由 `guard` job 禁用所有不是 `ap-` 开头的 workflow。
 - 上游把某个补丁合进 Alpha 后，alpha 通道会把它从 `ap/Alpha` 丢掉，stable 通道随之也不再带它，直到上游下一个正式标签包含它。
 - alpha 每天可能发一个 prerelease，不会自动清理。
 - amd64 产物不设 `GOAMD64`（Go 默认 v1），上游的 `amd64` 产物是 v3。

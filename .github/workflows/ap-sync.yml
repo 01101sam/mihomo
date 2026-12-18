@@ -10,13 +10,13 @@ name: AP Sync
 # 通道的“上游基点 + 补丁内容”和它最近一次 release 的 ap-release.json 不同才构建；
 # 手动运行时勾选 force 则无条件构建。逻辑全部在 .github/ap/ 的脚本里，本地测试见 .github/ap/test/run.sh。
 #
-# 所有推送都必须用 GITHUB_TOKEN（actions/checkout 的默认凭据），不要换成 PAT 或 GitHub App token：
-# 用 GITHUB_TOKEN 推送不会触发其他 workflow，所以同步 Alpha、推 ap/*、创建 release 的 tag 时，
-# Alpha 分支上上游自带的 build.yml、test.yml、trigger-cmfa-update.yml 都不会被激活
-# （其中 trigger-cmfa-update 会去通知 Android 客户端仓库）。
+# 推送凭据：仓库 secret AP_SYNC_TOKEN（只授权本仓库的 fine-grained PAT，Contents 和 Workflows 读写）。
+# 没有这个 secret 时退回 GITHUB_TOKEN，但 GITHUB_TOKEN 没有 workflows 权限，
+# 上游提交改了 .github/workflows 时推送会被拒（ap-sync.sh 以退出码 12 失败），要手动同步一次。
 #
-# 注意：GITHUB_TOKEN 没有 workflows 权限，推送包含 .github/workflows 改动的上游提交会被 GitHub 拒绝。
-# 遇到时 ap-sync.sh 以退出码 12 失败，需要手动同步一次。
+# 用 PAT 推送会触发 Alpha 分支上上游自带的 workflow（build.yml、test.yml、trigger-cmfa-update.yml 等，
+# 其中 trigger-cmfa-update 会去通知 Android 客户端仓库）。所以每次同步先跑 guard，
+# 禁用所有不是 ap- 开头的 workflow，上游以后新加的也一样。
 on:
   schedule:
     - cron: '23 3 * * *'
@@ -38,6 +38,7 @@ on:
 permissions:
   contents: write
   issues: write
+  actions: write
 
 # 同一时间只跑一个同步：两个同步同时推 ap/* 会互相覆盖。排队的不取消，已经在跑的跑完。
 concurrency:
@@ -45,17 +46,40 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 禁用 fork 里所有不是 ap- 开头的 workflow，再开始推送
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Disable foreign workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh workflow list --all --json id,path,state \
+            --jq '.[] | select(.state == "active") | select(.path | test("^\\.github/workflows/ap-") | not) | .id' |
+          while read -r id; do
+            gh workflow disable "$id"
+            echo "disabled workflow $id"
+          done
+
   alpha:
+    needs: guard
     # 定时触发时 inputs 为空，两个通道都跑
     if: ${{ inputs.channel != 'stable' }}
     uses: ./.github/workflows/ap-channel.yml
     with:
       channel: alpha
       force: ${{ inputs.force == true }}
+    secrets: inherit
 
   stable:
+    needs: guard
     if: ${{ inputs.channel != 'alpha' }}
     uses: ./.github/workflows/ap-channel.yml
     with:
       channel: stable
       force: ${{ inputs.force == true }}
+    secrets: inherit

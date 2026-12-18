@@ -8,9 +8,7 @@
 #      不同（或 AP_FORCE=true）才推送分支、分配 release tag，并输出构建计划。
 # 判断只看当前状态，不看上一次运行做了什么，所以中途失败后重跑会收敛到同一结果。
 #
-# 注意：所有推送都用 GITHUB_TOKEN（actions/checkout 写入的凭据）。GITHUB_TOKEN 推送不会
-# 触发其他 workflow，这正是我们要的：Alpha 分支上上游自带的 build.yml / test.yml /
-# trigger-cmfa-update.yml 不会因为同步被激活。不要改成 PAT。
+# 推送用 actions/checkout 写入的凭据：AP_SYNC_TOKEN，没有时是 GITHUB_TOKEN，见 ap-sync.yml 开头。
 #
 # 环境变量：
 #   AP_FORCE          true 时无条件构建
@@ -242,7 +240,7 @@ fi
 if ((${#push_specs[@]} > 0)); then
   log "push ${push_specs[*]}"
   git push --quiet "${push_args[@]}" origin "${push_specs[@]}" ||
-    die "$EX_PUSH" "push failed. GITHUB_TOKEN cannot push commits that touch .github/workflows (needs the 'workflows' permission); a stale lease also lands here"
+    die "$EX_PUSH" "push failed. without the AP_SYNC_TOKEN secret, GITHUB_TOKEN cannot push commits that touch .github/workflows (needs the 'workflows' permission); a stale lease also lands here"
 fi
 
 # ---------------------------------------------------------------- release tag 与输出

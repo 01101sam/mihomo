@@ -2,7 +2,7 @@ name: AP Channel
 
 # 一个通道的完整流水线：同步并规划 -> 验证 -> 五个平台并行构建 -> 发布。
 # 由 ap-sync.yml 调用，不单独触发。两个通道各调用一次，互不影响：一个通道冲突或构建失败，另一个照常发布。
-# 推送规则见 ap-sync.yml 开头：只用 GITHUB_TOKEN，不要换成 PAT。
+# 推送凭据见 ap-sync.yml 开头：AP_SYNC_TOKEN，没有时退回 GITHUB_TOKEN。
 on:
   workflow_call:
     inputs:
@@ -34,9 +34,11 @@ jobs:
       build: ${{ steps.plan.outputs.build }}
       record: ${{ steps.plan.outputs.record }}
     steps:
-      # 默认凭据就是 GITHUB_TOKEN，ap-sync.sh 的 git push 用它
+      # ap-sync.sh 的 git push 用 checkout 写入的凭据
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          token: ${{ secrets.AP_SYNC_TOKEN || github.token }}
 
       - name: Sync and plan
         id: plan
